@@ -6,54 +6,58 @@
 
 ## Visão Geral
 
-Esta solução provisiona infraestrutura na AWS para hospedar o Moodle 4.x em um ambiente de aprendizado gerenciado pelo AWS Academy Learner Lab. O objetivo é demonstrar o uso de Infraestrutura como Código com Terraform para criar uma arquitetura segura e funcional, com separação de responsabilidades entre camadas de rede, computação e banco de dados.
+Esta solução provisiona na AWS a infraestrutura para hospedar o Moodle 4.1 no AWS Academy Learner Lab. Toda a infraestrutura é declarada em Terraform, em três módulos com responsabilidades separadas: `networking` (rede e firewall), `compute` (EC2) e `database` (RDS).
 
-O Moodle é executado em uma instância EC2 (`t3.medium`) localizada em uma subnet pública. A aplicação é instalada automaticamente via `user_data.sh`, que configura o Docker Engine e sobe o contêiner Moodle com as credenciais de conexão ao banco de dados. O banco PostgreSQL 15 é provisionado como instância RDS (`db.t3.micro`) em subnets privadas, sem acesso público à internet.
+O Moodle roda em uma instância EC2 `t3.micro` em uma subnet pública. No primeiro boot, o `user_data.sh` instala o Docker, clona este repositório e **constrói a imagem a partir do `docker/Dockerfile` do projeto**, o mesmo usado no ambiente local. Depois sobe o contêiner com os dados de conexão do RDS e instala o schema do Moodle pela linha de comando. O banco PostgreSQL 15 roda no RDS (`db.t3.micro`), em subnets privadas, sem acesso público.
 
-As decisões de arquitetura foram guiadas pelas restrições do ambiente AWS Academy Learner Lab: impossibilidade de criar IAM roles customizadas (uso do `LabInstanceProfile` existente), créditos limitados (escolha de instâncias de menor custo compatíveis com a carga de estudo) e credenciais temporárias que expiram a cada sessão. Toda a infraestrutura é declarada em módulos Terraform reutilizáveis (`networking`, `compute`, `database`), permitindo reprodutibilidade e rastreabilidade das mudanças.
+As decisões seguem as restrições do Learner Lab: não é possível criar IAM roles (usa-se o `LabInstanceProfile` existente), os créditos são limitados (instâncias pequenas e sem NAT Gateway) e as credenciais são temporárias.
 
-A automação CI/CD é implementada via GitHub Actions (`terraform-plan.yml`), que executa `terraform init`, `validate` e `plan` em pull requests, garantindo que toda mudança no código Terraform seja validada antes de ser mesclada na branch principal.
+O workflow `terraform-plan.yml` roda `init`, `fmt -check`, `validate` e `plan` em todo Pull Request que altera `terraform/`, e publica a saída do plan como comentário no PR.
 
 ---
 
 ## Diagrama de Arquitetura
 
 ```
-                        ┌─────────────────────────────────────────────────────────┐
-                        │                   AWS us-east-1                         │
-                        │                                                         │
-                        │  ┌──────────────────── VPC 10.0.0.0/16 ─────────────┐  │
-                        │  │                                                   │  │
-  ┌──────────┐          │  │  ┌──────────────────────────────────────────────┐ │  │
-  │          │  HTTP 80 │  │  │        Subnet Pública  10.0.1.0/24 (us-east-1a)│ │  │
-  │ Internet │──────────┼──┼──┤                                              │ │  │
-  │          │  SSH  22 │  │  │  ┌─────────────────────────────────────────┐ │ │  │
-  └──────────┘          │  │  │  │  EC2 t3.medium                          │ │ │  │
-        │               │  │  │  │  AMI: Amazon Linux 2023 (via data source)│ │ │  │
-        │               │  │  │  │  SG: sg-ec2 (IN: 80/tcp, 22/tcp)        │ │ │  │
-        ▼               │  │  │  │  LabInstanceProfile (IAM)               │ │ │  │
-  ┌──────────┐          │  │  │  │  user_data.sh → Docker + Moodle         │ │ │  │
-  │   IGW    │──────────┼──┼──►  └──────────────────────┬──────────────────┘ │ │  │
-  └──────────┘          │  │  └─────────────────────────┼────────────────────┘ │  │
-                        │  │                             │ PostgreSQL 5432       │  │
-                        │  │  ┌──────────────────────────▼────────────────────┐ │  │
-                        │  │  │   Subnets Privadas                            │ │  │
-                        │  │  │   10.0.2.0/24 (us-east-1a)                   │ │  │
-                        │  │  │   10.0.3.0/24 (us-east-1b)                   │ │  │
-                        │  │  │                                               │ │  │
-                        │  │  │  ┌─────────────────────────────────────────┐ │ │  │
-                        │  │  │  │  RDS PostgreSQL 15  db.t3.micro         │ │ │  │
-                        │  │  │  │  20 GB gp2, encrypted                   │ │ │  │
-                        │  │  │  │  SG: sg-rds (IN: 5432 apenas de sg-ec2) │ │ │  │
-                        │  │  │  │  publicly_accessible = false            │ │ │  │
-                        │  │  │  └─────────────────────────────────────────┘ │ │  │
-                        │  │  └───────────────────────────────────────────────┘ │  │
-                        │  └───────────────────────────────────────────────────┘  │
-                        └─────────────────────────────────────────────────────────┘
+                         Internet
+                            │  HTTP 80 (0.0.0.0/0)  /  SSH 22 (IP do admin /32)
+                            ▼
+┌───────────────────────── AWS us-east-1 ──────────────────────────────────────┐
+│                     ┌──────────────────┐                                     │
+│                     │ Internet Gateway │                                     │
+│                     └────────┬─────────┘                                     │
+│ ┌──────────────────── VPC 10.0.0.0/16 ┼─────────────────────────────────────┐│
+│ │                Route Table pública: 0.0.0.0/0 → IGW                      ││
+│ │                    ┌────────────────┴────────────────┐                   ││
+│ │   AZ us-east-1a    │                                 │   AZ us-east-1b   ││
+│ │ ┌──────────────────▼─────────────┐  ┌────────────────▼─────────────────┐ ││
+│ │ │ Subnet pública 10.0.1.0/24     │  │ Subnet pública 10.0.4.0/24       │ ││
+│ │ │ ┌────────────────────────────┐ │  │ (reservada para ALB/ASG futuros) │ ││
+│ │ │ │ EC2 t3.micro · AL2023      │ │  └──────────────────────────────────┘ ││
+│ │ │ │ SG: sg-app (80, 22)        │ │                                       ││
+│ │ │ │ LabInstanceProfile         │ │                                       ││
+│ │ │ │ Docker: build do           │ │                                       ││
+│ │ │ │ docker/Dockerfile → Moodle │ │                                       ││
+│ │ │ └─────────────┬──────────────┘ │                                       ││
+│ │ └───────────────┼────────────────┘                                       ││
+│ │                 │ PostgreSQL 5432 (SSL)                                  ││
+│ │ ┌───────────────▼────────────────┐  ┌──────────────────────────────────┐ ││
+│ │ │ Subnet privada 10.0.2.0/24     │  │ Subnet privada 10.0.3.0/24       │ ││
+│ │ │ ┌────────────────────────────┐ │  │                                  │ ││
+│ │ │ │ RDS PostgreSQL 15          │ │  │  (2ª AZ do DB Subnet Group)      │ ││
+│ │ │ │ db.t3.micro · 20 GB gp2    │ │  │                                  │ ││
+│ │ │ │ criptografado em repouso   │ │  │                                  │ ││
+│ │ │ │ SG: sg-db (5432 só sg-app) │ │  │                                  │ ││
+│ │ │ │ publicly_accessible=false  │ │  │                                  │ ││
+│ │ │ └────────────────────────────┘ │  │                                  │ ││
+│ │ └────────────────────────────────┘  └──────────────────────────────────┘ ││
+│ │          Subnets privadas: sem rota para a internet                      ││
+│ └──────────────────────────────────────────────────────────────────────────┘│
+└──────────────────────────────────────────────────────────────────────────────┘
 
-Fluxo de acesso:
-  Usuário → Internet → IGW → Route Table pública → EC2 (porta 80)
-  EC2 → SG RDS (porta 5432) → RDS PostgreSQL (subnet privada)
+Fluxo de uma requisição:
+  Usuário → Internet → IGW → Route Table pública → sg-app (libera 80) → EC2/Moodle
+  EC2/Moodle → sg-db (libera 5432 só vindo de sg-app) → RDS PostgreSQL (subnet privada)
 ```
 
 ---
@@ -62,12 +66,17 @@ Fluxo de acesso:
 
 | Componente | Escolha | Justificativa |
 |---|---|---|
-| Tipo de instância EC2 | `t3.medium` | O Moodle com contêiner Docker requer pelo menos 2 vCPUs e 2 GB de RAM para inicialização estável. O `t3.medium` oferece 2 vCPUs e 4 GB, compatível com os créditos do Learner Lab e suficiente para uma instância de estudo. |
-| Engine do banco de dados | RDS PostgreSQL 15 | Mesma versão usada no ambiente Docker local (`postgres:15`), eliminando incompatibilidades de driver. O Moodle suporta nativamente PostgreSQL e é a engine padrão exigida pelo desafio. |
-| Classe da instância RDS | `db.t3.micro` | Custo mínimo (~$13/mês) compatível com os créditos do Learner Lab. Para carga de estudo com poucos usuários simultâneos, o `db.t3.micro` (1 vCPU, 1 GB RAM) é suficiente. |
-| AMI da EC2 | Amazon Linux 2023 (data source dinâmico) | Amazon Linux 2023 é a AMI oficial da AWS com suporte nativo ao Docker via gerenciador de pacotes dnf. O Terraform usa data "aws_ami" com filtro al2023-ami-*-x86_64 para selecionar automaticamente a versão mais recente, eliminando hardcode de AMI IDs que mudam por região. |
-| Topologia de rede | 1 subnet pública + 2 privadas | A EC2 precisa estar em subnet pública para receber tráfego HTTP/SSH direto. O RDS fica em subnets privadas por segurança (sem acesso externo). O RDS Subnet Group exige no mínimo 2 AZs diferentes, daí as duas subnets privadas em us-east-1a e us-east-1b. |
-| Acesso IAM na EC2 | LabRole via data source | O AWS Academy Learner Lab proíbe criação de IAM roles e users. O `LabInstanceProfile` já existe no ambiente e concede as permissões necessárias. O Terraform usa `data "aws_iam_instance_profile"` para referenciar o perfil sem criá-lo. |
+| Tipo de instância EC2 | `t3.micro` | Exigido pelo enunciado e o mais barato (2 vCPU, 1 GB). Como 1 GB é pouco para compilar as extensões PHP do Dockerfile e rodar o instalador do Moodle, o `user_data.sh` cria 2 GB de swap. |
+| Imagem do Moodle | Build do `docker/Dockerfile` do projeto na EC2 | O mesmo Dockerfile do ambiente local roda na nuvem, sem depender de imagem de terceiros. A EC2 clona o repositório (`repo_url`/`repo_ref`) e faz `docker build`. |
+| Engine do banco | RDS PostgreSQL 15 | Mesma versão do ambiente local (`postgres:15`). É um banco gerenciado: backups, patches e disponibilidade ficam com a AWS. |
+| Classe do RDS | `db.t3.micro` | Exigido pelo enunciado e de menor custo (~US$ 13/mês). Suficiente para poucos usuários. |
+| AMI da EC2 | Amazon Linux 2023 via `data "aws_ami"` | AMI oficial com Docker no `dnf`. O filtro `al2023-ami-*-x86_64` pega sempre a versão mais recente, sem ID fixo. |
+| Topologia de rede | 2 subnets públicas + 2 privadas, em 2 AZs | O enunciado exige 2 públicas e 2 privadas em AZs diferentes. O DB Subnet Group exige 2 AZs. A 2ª subnet pública prepara a evolução para ALB, que também exige 2 AZs. |
+| AZs | `data "aws_availability_zones"` | Evita AZ fixa no código. |
+| Nomes dos SGs | Recursos `sg_app`/`sg_db`, tags `Name` `sg-app`/`sg-db`, nomes `moodle-sg-app`/`moodle-sg-db` | A AWS proíbe nomes de Security Group que começam com `sg-` (prefixo reservado aos IDs). A tag `Name` mostra `sg-app`/`sg-db` no console. |
+| Sem NAT Gateway | Nenhum | Custa ~US$ 32/mês. O RDS não precisa de saída para a internet e a EC2 já está em subnet pública. |
+| Acesso IAM | `LabInstanceProfile` via data source | O Learner Lab proíbe criar IAM. O `data` só lê o perfil existente. |
+| Saídas entre módulos | `networking` → `database`/`compute`; `database` → `compute` | O `compute` recebe host, porta, nome, usuário e senha do banco pelos outputs do `database`. |
 
 ---
 
@@ -75,106 +84,122 @@ Fluxo de acesso:
 
 ### VPC
 
-A VPC `moodle-challenge-vpc` usa o bloco CIDR `10.0.0.0/16` na região `us-east-1`. Os atributos `enable_dns_hostnames` e `enable_dns_support` estão habilitados, o que permite que o endpoint do RDS seja resolvido por nome DNS a partir da EC2 — requisito para a conexão do Moodle ao banco de dados.
+VPC `moodle-vpc`, CIDR `10.0.0.0/16`, região `us-east-1`. `enable_dns_hostnames` e `enable_dns_support` habilitados, para a EC2 resolver o endpoint do RDS por nome.
 
 ### Subnets
 
-| Nome | Tipo | CIDR | AZ | Recurso hospedado |
+| Recurso Terraform | Tipo | CIDR | AZ | Uso |
 |---|---|---|---|---|
-| `moodle-challenge-subnet-public` | Pública | `10.0.1.0/24` | us-east-1a | EC2 (Moodle) |
-| `moodle-challenge-subnet-private-a` | Privada | `10.0.2.0/24` | us-east-1a | RDS PostgreSQL |
-| `moodle-challenge-subnet-private-b` | Privada | `10.0.3.0/24` | us-east-1b | RDS PostgreSQL (AZ redundante) |
+| `aws_subnet.public` | Pública | `10.0.1.0/24` | `names[0]` (us-east-1a) | EC2 do Moodle |
+| `aws_subnet.public_az2` | Pública | `10.0.4.0/24` | `names[1]` (us-east-1b) | Reservada para ALB/Auto Scaling |
+| `aws_subnet.private_az1` | Privada | `10.0.2.0/24` | `names[0]` (us-east-1a) | RDS |
+| `aws_subnet.private_az2` | Privada | `10.0.3.0/24` | `names[1]` (us-east-1b) | 2ª AZ do DB Subnet Group |
 
-A subnet pública tem `map_public_ip_on_launch = true`, garantindo que a EC2 receba IP público automaticamente sem necessitar de Elastic IP.
+As subnets públicas têm `map_public_ip_on_launch = true`, então a EC2 recebe IP público sem Elastic IP.
 
 ### Internet Gateway e Route Table
 
-O Internet Gateway `moodle-challenge-igw` está associado à VPC e é o ponto de saída/entrada para a internet. A Route Table pública `moodle-challenge-rt-public` contém a rota `0.0.0.0/0 → igw-id` e está associada exclusivamente à subnet pública. As subnets privadas não possuem route table com rota para a internet, garantindo que o RDS não seja acessível externamente.
+O Internet Gateway `moodle-igw` liga a VPC à internet. A Route Table `moodle-rt-public` tem a rota `0.0.0.0/0 → IGW` e está associada às duas subnets públicas. As subnets privadas usam a route table principal da VPC, que só tem a rota local. Por isso o RDS não tem caminho para a internet.
 
-### Security Group — EC2
+### Security Group `sg-app` (EC2)
 
-**Regras de ingresso:**
-- Porta `80/tcp` de `0.0.0.0/0` — acesso HTTP ao Moodle por qualquer origem
-- Porta `22/tcp` de `var.allowed_ssh_cidr` (sem valor padrão; deve ser o IP do operador, `x.x.x.x/32`) — acesso SSH
+**Ingresso:**
+- `80/tcp` de `0.0.0.0/0`: acesso HTTP ao Moodle.
+- `22/tcp` de `var.allowed_ssh_cidr`: SSH só do IP do administrador (`x.x.x.x/32`). A variável não tem valor padrão.
 
-**Regras de egresso:**
-- Todos os protocolos/portas para `0.0.0.0/0` — permite que a EC2 acesse a internet (download de imagens Docker, atualizações)
+**Egresso:** tudo para `0.0.0.0/0`, para instalar pacotes, clonar o repositório e baixar as imagens base.
 
-### Security Group — RDS
+### Security Group `sg-db` (RDS)
 
-**Regras de ingresso:**
-- Porta `5432/tcp` origem restrita ao Security Group da EC2 (`sg-ec2`) — somente a instância EC2 pode conectar ao banco
+**Ingresso:** `5432/tcp` somente com origem no `sg-app` (referência por Security Group, sem `cidr_blocks`).
 
-**Regras de egresso:**
-- Todos os protocolos/portas para `0.0.0.0/0`
+**Egresso:** tudo para `0.0.0.0/0`.
 
-Essa configuração implementa o princípio do menor privilégio: o RDS é inacessível da internet e de qualquer outro recurso que não seja a EC2 do Moodle.
+Isso aplica o menor privilégio: nem outros recursos da própria VPC conseguem conectar no banco, só o que estiver no `sg-app`.
 
 ### Instância EC2
 
-- **Tipo:** `t3.medium` (2 vCPUs, 4 GB RAM)
-- **AMI:** Amazon Linux 2023 — selecionada dinamicamente via data "aws_ami" (filtro: al2023-ami-*-x86_64, owner: amazon)
-- **Subnet:** pública (`10.0.1.0/24`)
-- **IAM Profile:** `LabInstanceProfile` (referenciado via data source, sem criação)
-- **user_data.sh:** instala Docker Engine 24, configura o arquivo `.env` com as credenciais do banco e executa `docker compose up -d` para subir o contêiner Moodle
+- **Tipo:** `t3.micro` (2 vCPU, 1 GB RAM) + 2 GB de swap criados no boot.
+- **AMI:** Amazon Linux 2023, via `data "aws_ami"`.
+- **Subnet:** pública `10.0.1.0/24`.
+- **IAM:** `LabInstanceProfile` (data source).
+- **Disco:** 30 GB gp3.
+- **`user_data.sh`:**
+  1. cria o swap;
+  2. instala Docker, Git e Docker Compose v2 (`v2.29.7`, versão fixa);
+  3. clona o repositório e roda `docker build` no `docker/Dockerfile`;
+  4. gera o `.env` com os outputs do módulo `database` e `PGSSLMODE=require` (o RDS PostgreSQL 15 exige SSL);
+  5. sobe o contêiner com `docker compose up -d`;
+  6. instala o schema do Moodle com `admin/cli/install_database.php`.
+- **`user_data_replace_on_change = true`:** mudar o script recria a EC2, porque o `user_data` só roda no primeiro boot.
+- **Outputs:** `public_ip`, `public_dns`, `instance_id`.
 
 ### RDS PostgreSQL
 
-- **Engine:** PostgreSQL 15
-- **Classe:** `db.t3.micro` (1 vCPU, 1 GB RAM)
-- **Armazenamento:** 20 GB gp2, criptografado em repouso (`storage_encrypted = true`)
-- **Multi-AZ:** não habilitado (custo e restrição do Learner Lab)
-- **Acesso público:** `publicly_accessible = false`
-- **Subnet Group:** abrange `us-east-1a` e `us-east-1b` (exigência mínima da AWS para RDS)
-- **Snapshot final:** desabilitado (`skip_final_snapshot = true`) para facilitar destruição no ambiente de estudo
+- **Engine:** PostgreSQL 15, classe `db.t3.micro`.
+- **Armazenamento:** 20 GB gp2, criptografado em repouso (`storage_encrypted = true`).
+- **Multi-AZ:** desabilitado (custo).
+- **Acesso público:** `publicly_accessible = false`.
+- **DB Subnet Group:** as duas subnets privadas (2 AZs).
+- **Backup:** retenção de 1 dia. `skip_final_snapshot = true` para o `terraform destroy` não travar.
+- **Outputs:** `db_address`, `db_port`, `db_name`, `db_username` (sensível), `db_password` (sensível).
 
 ---
 
 ## Segurança
 
-**Isolamento de rede:** o RDS está em subnets privadas sem rota para a internet. Mesmo que a senha vaze, o banco não é acessível externamente — a única via de acesso é pela EC2 dentro da VPC.
+**Isolamento de rede:** o RDS fica em subnets privadas sem rota para a internet e com `publicly_accessible = false`. Mesmo com a senha vazada, o banco não é alcançável de fora da VPC.
 
-**Menor privilégio nos Security Groups:** o SG do RDS aceita conexões na porta 5432 somente do SG da EC2, não de um CIDR genérico. Isso significa que mesmo outras instâncias dentro da VPC não conseguem conectar ao banco.
+**Menor privilégio nos Security Groups:** o `sg-db` aceita 5432 só do `sg-app`. O SSH no `sg-app` aceita só o IP do administrador.
 
-**Credenciais como variáveis sensíveis:** `db_password` é declarada como `sensitive = true` no Terraform. Isso impede que a senha apareça em saídas de `terraform plan`/`apply` e nos logs do GitHub Actions. No workflow CI/CD, a senha é injetada via secret `TF_VAR_DB_PASSWORD`.
+**Credenciais protegidas:**
+- As senhas são variáveis do Terraform com `sensitive = true` e sem valor padrão. Elas não aparecem no `plan`, no `apply` nem nos logs do Actions.
+- Os valores reais ficam no `terraform.tfvars` local, que está no `.gitignore`. O repositório tem só o `terraform.tfvars.example`.
+- No CI, as senhas chegam por GitHub Secrets (`TF_VAR_*`), e as credenciais AWS por `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` e `AWS_SESSION_TOKEN`.
+- `*.tfstate`, `.env` e `.terraform/` também estão no `.gitignore`.
+- Na EC2, o `.env` é criado com permissão `600`.
 
-**SSH restrito por variável:** `allowed_ssh_cidr` não tem valor padrão e deve ser informado como o IP do operador (`x.x.x.x/32`), nunca `0.0.0.0/0`.
+**Criptografia:** disco do RDS criptografado em repouso, e conexão Moodle → RDS com SSL (`PGSSLMODE=require`).
 
-**LabRole via data source:** o `LabInstanceProfile` é referenciado sem criar novos recursos IAM, respeitando as restrições do AWS Academy. Nenhuma credencial AWS é armazenada na instância ou no código.
+**IAM:** nenhum recurso IAM é criado e nenhuma chave AWS fica na instância. A EC2 usa o `LabInstanceProfile`.
+
+**Ponto de atenção:** o Moodle é servido em HTTP, porque o Learner Lab não permite ACM nem Route 53.
 
 ---
 
 ## Escalabilidade
 
-**Limitações atuais do Learner Lab:**
-- Sessão expira em ~4 horas, inviabilizando workloads de longa duração
-- Instâncias pequenas (`t3.medium`, `db.t3.micro`) são suficientes para estudo, mas não para produção
-- Sem Multi-AZ no RDS por custo e disponibilidade de créditos
-- Uma única EC2 sem balanceamento de carga — ponto único de falha
+**Limitações atuais:**
+- Uma única EC2, sem balanceador: ponto único de falha.
+- `t3.micro` com 1 GB de RAM: atende poucos usuários.
+- RDS Single-AZ.
+- O `moodledata` fica no disco da EC2.
+- A sessão do Learner Lab expira em ~4 horas.
 
-**Escalonamento para produção:**
-- **Horizontal (EC2):** substituir a instância única por um Auto Scaling Group com Launch Template, atrás de um Application Load Balancer (ALB). O Terraform já permite essa evolução adicionando `aws_autoscaling_group` e `aws_lb` no módulo `compute`
-- **Banco de dados:** habilitar `multi_az = true` no `aws_db_instance` para failover automático. Para carga maior, migrar para `db.t3.small` ou `db.r6g.large`
-- **Armazenamento de sessão:** adicionar ElastiCache (Redis) para sessões do Moodle, permitindo múltiplas instâncias EC2 sem estado local
-- **DNS e HTTPS:** adicionar Route 53 com registro A apontando para o ALB, e ACM para certificado TLS — atualmente não implementado por limitação de custos e tempo no Lab
+**Evolução para produção:**
+- **EC2:** Auto Scaling Group com Launch Template atrás de um Application Load Balancer, usando as duas subnets públicas que já existem.
+- **Arquivos:** EFS para o `moodledata`, compartilhado entre instâncias.
+- **Sessões:** ElastiCache (Redis).
+- **Banco:** `multi_az = true` e classe maior (`db.t3.small` ou `db.r6g.large`).
+- **HTTPS e domínio:** ACM no ALB e Route 53.
+- **State remoto:** backend S3 com lock no DynamoDB.
 
 ---
 
 ## Custo Estimado
 
-Estimativa para uso contínuo (730 horas/mês) na região `us-east-1`, instâncias On-Demand:
+Uso contínuo (730 h/mês), `us-east-1`, On-Demand:
 
-| Serviço | Tipo/Configuração | Custo estimado (USD/mês) |
+| Serviço | Configuração | USD/mês |
 |---|---|---|
-| EC2 | `t3.medium`, Linux On-Demand, 730h | ~$30,37 |
-| RDS PostgreSQL | `db.t3.micro`, PostgreSQL 15, Single-AZ, 730h | ~$13,14 |
-| Armazenamento EBS (EC2) | 30 GB gp3 (volume raiz Amazon Linux 2023) | ~$2,40 |
-| Armazenamento EBS (RDS) | 20 GB gp2 | ~$2,30 |
-| Transferência de dados | ~10 GB saída/mês (estimado) | ~$0,90 |
-| **Total estimado** | | **~$49,11** |
+| EC2 | `t3.micro`, Linux, 730 h ($0,0104/h) | ~$7,59 |
+| RDS PostgreSQL | `db.t3.micro`, Single-AZ, 730 h ($0,018/h) | ~$13,14 |
+| EBS da EC2 | 30 GB gp3 ($0,08/GB-mês) | ~$2,40 |
+| Armazenamento do RDS | 20 GB gp2 ($0,115/GB-mês) | ~$2,30 |
+| Transferência de dados | ~10 GB de saída ($0,09/GB) | ~$0,90 |
+| VPC, subnets, IGW, Route Table, SGs | Sem custo direto | $0,00 |
+| **Total estimado** | | **~$26,33** |
 
-> Estimativa gerada na AWS Pricing Calculator: [Ver estimativa completa](https://calculator.aws/#/estimate?id=9cdaa1d4099f120af9a90fa5be753b2d4801bbc0)
+> Valores calculados com os preços públicos On-Demand de us-east-1 listados na tabela. A [estimativa anterior na AWS Pricing Calculator](https://calculator.aws/#/estimate?id=9cdaa1d4099f120af9a90fa5be753b2d4801bbc0) usava EC2 `t3.medium` (~$30,37/mês, total ~$49,11). A troca para `t3.micro` reduz o custo mensal em cerca de US$ 22,78.
 >
-> Preços de referência: EC2 $0,0416/h, RDS $0,0180/h, EBS gp3 $0,08/GB-mês, EBS gp2 $0,115/GB-mês, transferência $0,09/GB (us-east-1, On-Demand, dez/2026).
->
-> No contexto do AWS Academy Learner Lab, os créditos ($100 por aluno) cobrem aproximadamente 2 meses de uso contínuo dessa configuração, ou várias sessões de estudo com destruição da infraestrutura após cada uso (`terraform destroy`).
+> Com os US$ 100 de crédito do Learner Lab, essa configuração dura cerca de 3,8 meses de uso contínuo. Na prática, o ambiente é destruído com `terraform destroy` ao fim de cada sessão.
