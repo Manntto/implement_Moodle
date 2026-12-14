@@ -172,7 +172,7 @@ terraform output moodle_url      # ex.: http://ec2-34-207-98-85.compute-1.amazon
 terraform output public_ip
 ```
 
-Depois do `apply`, a EC2 ainda leva de **15 a 25 minutos** para ficar pronta: ela constrói a imagem a partir do `docker/Dockerfile` e instala o schema do Moodle no RDS. Para acompanhar:
+Depois do `apply`, a EC2 ainda leva **cerca de 10 minutos** para ficar pronta (7 minutos no teste de 14/12/2026): ela constrói a imagem a partir do `docker/Dockerfile` e instala o schema do Moodle no RDS. Para acompanhar:
 
 ```bash
 ssh -i ~/.ssh/moodle_key ec2-user@$(terraform output -raw public_dns) 'sudo tail -f /var/log/user-data.log'
