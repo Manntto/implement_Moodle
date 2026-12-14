@@ -1,0 +1,37 @@
+{
+  "pbtResults": {
+    "5.3 Escrever teste de propriedade para nomes legados ausentes": {
+      "status": "passed",
+      "lastRunTimestamp": 1797273398827
+    },
+    "5.4 Escrever teste de propriedade para associação das subnets públicas": {
+      "status": "passed",
+      "lastRunTimestamp": 1797273399862
+    },
+    "5.5 Escrever teste de propriedade para subnets privadas sem rota para a internet": {
+      "status": "passed",
+      "lastRunTimestamp": 1797273400133
+    },
+    "5.6 Escrever teste de propriedade para endereço e atributos das subnets": {
+      "status": "passed",
+      "lastRunTimestamp": 1797273401112
+    },
+    "5.7 Escrever teste de propriedade para CIDRs válidos e disjuntos": {
+      "status": "passed",
+      "lastRunTimestamp": 1797273401810
+    },
+    "5.8 Escrever teste de propriedade para o ingress do SG_DB": {
+      "status": "passed",
+      "lastRunTimestamp": 1797273402559
+    },
+    "5.9 Escrever teste de propriedade para referências à rede na raiz": {
+      "status": "passed",
+      "lastRunTimestamp": 1797273403116
+    },
+    "5.10 Escrever teste de propriedade para as restrições do Learner Lab": {
+      "status": "passed",
+      "lastRunTimestamp": 1797273403517
+    }
+  },
+  "executionHistory": {}
+}

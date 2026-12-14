@@ -5,14 +5,9 @@ variable "vpc_id" {
   description = "ID da VPC onde o RDS sera criado"
 }
 
-variable "private_subnet_az1_id" {
-  type        = string
-  description = "ID da subnet privada AZ-A para o subnet group do RDS"
-}
-
-variable "private_subnet_az2_id" {
-  type        = string
-  description = "ID da subnet privada AZ-B para o subnet group do RDS (exigido pelo aws_db_subnet_group)"
+variable "private_subnet_ids" {
+  type        = list(string)
+  description = "IDs das subnets privadas (2 AZs) para o subnet group do RDS"
 }
 
 variable "security_group_id" {

@@ -12,6 +12,12 @@ variable "public_subnet_cidr" {
   default     = "10.0.1.0/24"
 }
 
+variable "public_subnet_az2_cidr" {
+  type        = string
+  description = "CIDR da subnet pública AZ-B (us-east-1b)"
+  default     = "10.0.4.0/24"
+}
+
 variable "private_subnet_az1_cidr" {
   type        = string
   description = "CIDR da subnet privada AZ-A (us-east-1a) — usada pelo RDS"

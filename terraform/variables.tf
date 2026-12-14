@@ -39,3 +39,15 @@ variable "moodle_admin_password" {
   description = "Senha do administrador do Moodle. Informe via TF_VAR_moodle_admin_password ou terraform.tfvars."
   sensitive   = true
 }
+
+variable "repo_url" {
+  type        = string
+  description = "Repositorio Git que a EC2 clona para construir o Moodle a partir do docker/Dockerfile"
+  default     = "https://github.com/Manntto/implement_Moodle.git"
+}
+
+variable "repo_ref" {
+  type        = string
+  description = "Branch ou tag do repositorio usada no build do Moodle na EC2"
+  default     = "main"
+}

@@ -28,6 +28,18 @@ resource "aws_subnet" "public" {
   }
 }
 
+# Subnet pública AZ-B
+resource "aws_subnet" "public_az2" {
+  vpc_id                  = aws_vpc.main.id
+  cidr_block              = var.public_subnet_az2_cidr
+  availability_zone       = data.aws_availability_zones.available.names[1]
+  map_public_ip_on_launch = true
+
+  tags = {
+    Name = "moodle-subnet-public-az2"
+  }
+}
+
 # Subnet privada AZ-A — RDS primária
 resource "aws_subnet" "private_az1" {
   vpc_id            = aws_vpc.main.id
@@ -79,9 +91,16 @@ resource "aws_route_table_association" "public" {
   route_table_id = aws_route_table.public.id
 }
 
-# Security Group da EC2 — HTTP (80) público, SSH (22) restrito ao CIDR configurável
-resource "aws_security_group" "ec2" {
-  name        = "moodle-sg-ec2"
+# Associação da Route Table pública com a subnet pública AZ-B
+resource "aws_route_table_association" "public_az2" {
+  subnet_id      = aws_subnet.public_az2.id
+  route_table_id = aws_route_table.public.id
+}
+
+# Security Group da aplicação — HTTP (80) público, SSH (22) restrito ao CIDR configurável
+# O nome usa prefixo moodle- porque a AWS proíbe nomes iniciados em sg-
+resource "aws_security_group" "sg_app" {
+  name        = "moodle-sg-app"
   description = "Security Group da instancia EC2 Moodle"
   vpc_id      = aws_vpc.main.id
 
@@ -110,22 +129,22 @@ resource "aws_security_group" "ec2" {
   }
 
   tags = {
-    Name = "moodle-sg-ec2"
+    Name = "sg-app"
   }
 }
 
-# Security Group do RDS — porta 5432 apenas do SG da EC2
-resource "aws_security_group" "rds" {
-  name        = "moodle-sg-rds"
+# Security Group do banco — porta 5432 apenas do SG da aplicação
+resource "aws_security_group" "sg_db" {
+  name        = "moodle-sg-db"
   description = "Security Group do RDS PostgreSQL - acesso apenas da EC2"
   vpc_id      = aws_vpc.main.id
 
   ingress {
-    description     = "PostgreSQL apenas da EC2"
+    description     = "PostgreSQL apenas do SG da aplicacao"
     from_port       = 5432
     to_port         = 5432
     protocol        = "tcp"
-    security_groups = [aws_security_group.ec2.id]
+    security_groups = [aws_security_group.sg_app.id]
   }
 
   egress {
@@ -137,6 +156,6 @@ resource "aws_security_group" "rds" {
   }
 
   tags = {
-    Name = "moodle-sg-rds"
+    Name = "sg-db"
   }
 }

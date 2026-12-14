@@ -45,12 +45,24 @@ variable "db_password" {
 
 variable "instance_type" {
   type        = string
-  description = "Tipo da instancia EC2"
-  default     = "t3.medium"
+  description = "Tipo da instancia EC2 (o enunciado exige t3.micro; o user_data cria 2 GB de swap para o build e a instalacao do Moodle)"
+  default     = "t3.micro"
 }
 
 variable "moodle_admin_password" {
   type        = string
   description = "Senha do administrador do Moodle. Informe via TF_VAR_moodle_admin_password ou terraform.tfvars."
   sensitive   = true
+}
+
+variable "repo_url" {
+  type        = string
+  description = "Repositorio Git clonado pela EC2 no boot. O Moodle e construido a partir do docker/Dockerfile desse repositorio."
+  default     = "https://github.com/Manntto/implement_Moodle.git"
+}
+
+variable "repo_ref" {
+  type        = string
+  description = "Branch ou tag do repositorio usada no build do Moodle na EC2"
+  default     = "main"
 }

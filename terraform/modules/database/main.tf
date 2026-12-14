@@ -3,7 +3,7 @@
 # Subnet group do RDS — obrigatoriamente em 2 AZs distintas
 resource "aws_db_subnet_group" "main" {
   name       = "moodle-db-subnet-group"
-  subnet_ids = [var.private_subnet_az1_id, var.private_subnet_az2_id]
+  subnet_ids = var.private_subnet_ids
 
   tags = {
     Name = "moodle-db-subnet-group"
@@ -18,6 +18,9 @@ resource "aws_db_instance" "main" {
   instance_class    = "db.t3.micro"
   allocated_storage = 20
   storage_type      = "gp2"
+
+  # Criptografia em repouso com a chave gerenciada pela AWS (aws/rds)
+  storage_encrypted = true
 
   db_name  = var.db_name
   username = var.db_username

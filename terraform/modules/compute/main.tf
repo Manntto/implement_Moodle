@@ -48,6 +48,8 @@ resource "aws_instance" "moodle" {
 
   # Script de boot: instala Docker e sobe Moodle automaticamente
   user_data = templatefile("${path.module}/user_data.sh", {
+    repo_url              = var.repo_url
+    repo_ref              = var.repo_ref
     db_host               = var.db_host
     db_port               = var.db_port
     db_name               = var.db_name
@@ -55,6 +57,9 @@ resource "aws_instance" "moodle" {
     db_password           = var.db_password
     moodle_admin_password = var.moodle_admin_password
   })
+
+  # Mudancas no user_data recriam a EC2, porque o script so roda no primeiro boot
+  user_data_replace_on_change = true
 
   root_block_device {
     volume_size = 30
